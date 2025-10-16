@@ -1,0 +1,576 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>양안 영상 컨트롤 플랫폼</title>
+<style>
+  :root { --bg:#0b0b0b; --panel:#0e0e0e; --muted:#888; --accent:#9ad; --ui:#161616; }
+  html,body{height:100%;margin:0;background:var(--bg);color:#eaeaea;font-family:system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;}
+  #topbar{position:fixed;inset:0 auto auto 0;width:520px;max-height:100vh;overflow-y:auto;background:rgba(14,14,14,0.96);border-right:1px solid #333;padding:14px;box-sizing:border-box;z-index:30;}
+  h2{font-size:16px;margin:6px 0 10px;}
+  .section{padding:10px 0 12px;border-bottom:1px solid #2a2a2a;}
+  label{display:block;font-size:12px;margin:6px 0 2px;}
+  input[type="range"], select, input[type="file"], input[type="color"], input[type="number"], input[type="text"]{width:100%;}
+  select,input[type="color"],input[type="number"],input[type="text"]{padding:6px;background:#121212;color:#ddd;border:1px solid #333;border-radius:8px;}
+  .row{display:grid;grid-template-columns:1fr 1fr;gap:10px;}
+  .inline{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
+  .label-inline{display:flex;justify-content:space-between;align-items:center;gap:8px;}
+  button.flat{appearance:none;border:1px solid #3a3a3a;background:var(--ui);color:#ddd;padding:8px 10px;border-radius:10px;cursor:pointer;}
+  button.flat:hover{background:#1e1e1e;}
+  .status{font-size:12px;color:#ccc;min-height:18px;}
+  .muted{color:var(--muted);}
+  small.note{color:#aaa;font-size:12px;}
+  #canvas-wrap{position:fixed;inset:0 0 0 520px;background:#000;z-index:1;display:flex;align-items:center;justify-content:center;}
+  #canvas-wrap canvas{width:100% !important;height:100% !important;display:block;}
+  #vrFab{position:fixed;right:16px;bottom:16px;z-index:40;background:rgba(40,40,48,0.95);border:1px solid #4a4a4a;color:#eaeaea;padding:10px 12px;border-radius:12px;cursor:pointer;}
+  .swatch{width:28px;height:20px;border-radius:4px;border:1px solid #2a2a2a;display:inline-block;margin-right:8px;cursor:pointer;box-shadow:inset 0 -2px 0 rgba(0,0,0,0.35);}
+  .swatch.selected{outline:2px solid var(--accent);transform:translateY(-1px);}
+  .refs-list{margin-top:8px;display:flex;flex-direction:column;gap:6px;max-height:160px;overflow:auto;padding-right:6px;}
+  .refs-item{display:flex;align-items:center;gap:8px;background:#0f0f0f;padding:6px;border-radius:8px;border:1px solid #222;font-size:13px;}
+  .refs-thumb{width:56px;height:40px;background:#222;border-radius:6px;border:1px solid #333;object-fit:cover;}
+  #fatal{position:fixed;left:50%;transform:translateX(-50%);bottom:10px;background:#2b0f0f;color:#fff;padding:8px 12px;border-radius:10px;border:1px solid #ff5a5a;font-size:12px;z-index:60;display:none;max-width:80vw;word-break:break-word;}
+  @media (max-width:980px){#topbar{width:100vw;position:fixed;inset:0 0 auto 0;}#canvas-wrap{inset:520px 0 0 0;}}
+</style>
+</head>
+<body>
+<div id="topbar">
+  <h2>양안 영상 컨트롤 플랫폼</h2>
+
+  <div class="section">
+    <h3>소스 (이미지/비디오)</h3>
+    <div class="row">
+      <div>
+        <label for="leftFile">좌안 파일</label>
+        <input id="leftFile" type="file" accept="image/*,video/*">
+        <div id="leftStatus" class="status"></div>
+      </div>
+      <div>
+        <label for="rightFile">우안 파일</label>
+        <input id="rightFile" type="file" accept="image/*,video/*">
+        <div id="rightStatus" class="status"></div>
+      </div>
+    </div>
+    <label for="bothFile">좌/우 공용 파일</label>
+    <input id="bothFile" type="file" accept="image/*,video/*">
+    <div id="bothStatus" class="status"></div>
+
+    <div class="inline" style="margin-top:8px;">
+      <button id="leftCopyR" class="flat">우안→좌안 복사</button>
+      <button id="rightCopyL" class="flat">좌안→우안 복사</button>
+      <button id="swapTex" class="flat">좌/우 교환</button>
+    </div>
+  </div>
+
+  <div class="section">
+    <h3>재생 & 오디오</h3>
+    <div class="inline" style="gap:8px;">
+      <button id="playBoth" class="flat">양안 재생</button>
+      <button id="pauseBoth" class="flat">일시정지</button>
+      <button id="playL" class="flat">좌안만 재생</button>
+      <button id="playR" class="flat">우안만 재생</button>
+    </div>
+
+    <div class="row" style="margin-top:8px;">
+      <div>
+        <label for="audioSource">오디오 소스</label>
+        <select id="audioSource"><option value="auto">자동(공용/가용)</option><option value="left">좌안</option><option value="right">우안</option></select>
+      </div>
+      <div>
+        <label for="audioVolume">볼륨</label>
+        <div class="label-inline">
+          <input id="audioVolume" type="range" min="0" max="1" step="0.01" value="1">
+          <output id="audioVolumeOut">1.00</output>
+        </div>
+      </div>
+    </div>
+
+    <div class="inline" style="margin-top:6px;">
+      <button id="audioEnable" class="flat">오디오 켜기</button>
+      <button id="audioDisable" class="flat">오디오 끄기</button>
+    </div>
+  </div>
+
+  <div class="section">
+    <h3>채움(Tint) — 좌/우 별도 (간헐 적용 가능)</h3>
+    <div class="row">
+      <div>
+        <label>좌안 색상</label>
+        <div id="swatchesL" style="margin-top:6px;"></div>
+        <div style="margin-top:8px;"><input id="paletteColorL" type="color" value="#9ad3ff"></div>
+        <div style="margin-top:8px;">
+          <label>좌안 강도</label>
+          <div class="label-inline"><input id="paletteOpacityL" type="range" min="0" max="1" step="0.01" value="0.25"><output id="paletteOpacityOutL">0.25</output></div>
+        </div>
+      </div>
+      <div>
+        <label>우안 색상</label>
+        <div id="swatchesR" style="margin-top:6px;"></div>
+        <div style="margin-top:8px;"><input id="paletteColorR" type="color" value="#ffb86b"></div>
+        <div style="margin-top:8px;">
+          <label>우안 강도</label>
+          <div class="label-inline"><input id="paletteOpacityR" type="range" min="0" max="1" step="0.01" value="0.25"><output id="paletteOpacityOutR">0.25</output></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="inline" style="margin-top:10px; gap:12px; align-items:center;">
+      <label style="margin-right:8px;">간헐 적용 대상</label>
+      <select id="fillTarget" style="width:110px;">
+        <option value="left">Left (좌안)</option>
+        <option value="right">Right (우안)</option>
+        <option value="both">Both (양안)</option>
+      </select>
+
+      <label style="margin-left:12px;"><input id="fillIntermittent" type="checkbox"> 간헐 적용</label>
+
+      <div style="display:flex;gap:8px;align-items:center;margin-left:8px;">
+        <label style="white-space:nowrap;">간격(s)</label>
+        <input id="fillInterval" type="number" min="0.1" step="0.1" value="5" style="width:6.5em;">
+      </div>
+
+      <div style="display:flex;gap:8px;align-items:center;margin-left:8px;">
+        <label style="white-space:nowrap;">표시시간(s)</label>
+        <input id="fillDuration" type="number" min="0.05" step="0.05" value="2" style="width:6.5em;">
+      </div>
+
+      <div style="display:flex;gap:8px;align-items:center;margin-left:8px;">
+        <label style="white-space:nowrap;">fade(s)</label>
+        <input id="fillFade" type="number" min="0" step="0.05" value="0.5" style="width:5.5em;">
+      </div>
+    </div>
+
+    <div class="inline" style="margin-top:8px;">
+      <button id="fillStartBtn" class="flat">시작</button>
+      <button id="fillStopBtn" class="flat">정지</button>
+      <button id="clearFillBoth" class="flat">좌/우 채움 제거</button>
+      <small class="note" style="margin-left:8px;">Fade in/out 기본 0.5s. '간헐 적용' 체크 시 자동으로 간격 주기로 Tint를 표시합니다.</small>
+    </div>
+  </div>
+
+  <div class="section">
+    <h3>Depth 레퍼런스 (옵션)</h3>
+    <div class="row">
+      <div>
+        <label>Depth 이미지 업로드</label>
+        <input id="depthImageFiles" type="file" accept="image/*" multiple>
+        <div id="depthImageList" class="refs-list"></div>
+      </div>
+      <div>
+        <label>Depth 비디오 업로드</label>
+        <input id="depthVideoFiles" type="file" accept="video/*" multiple>
+        <div id="depthVideoList" class="refs-list"></div>
+      </div>
+    </div>
+    <div style="margin-top:8px;">
+      <label>좌안 Depth 강도</label>
+      <div class="label-inline"><input id="depthMixL" type="range" min="0" max="1" step="0.01" value="0"><output id="depthMixOutL">0.00</output></div>
+    </div>
+    <div style="margin-top:8px;">
+      <label>우안 Depth 강도</label>
+      <div class="label-inline"><input id="depthMixR" type="range" min="0" max="1" step="0.01" value="0"><output id="depthMixOutR">0.00</output></div>
+    </div>
+  </div>
+
+  <div class="section">
+    <h3>VR / 카메라</h3>
+    <div class="row">
+      <div>
+        <label>PC 모드 거리(글로벌)</label>
+        <div class="label-inline"><input id="globalDepth" type="range" min="20" max="400" step="1" value="150"><output id="globalDepthOut">150 cm</output></div>
+      </div>
+      <div>
+        <label>FOV(°)</label>
+        <div class="label-inline"><input id="fov" type="range" min="40" max="90" step="1" value="75"><output id="fovOut">75°</output></div>
+      </div>
+    </div>
+
+    <div class="row" style="margin-top:8px;">
+      <div>
+        <label>VR 배치 거리</label>
+        <div class="label-inline"><input id="vrDistance" type="range" min="50" max="400" step="1" value="150"><output id="vrDistanceOut">150 cm</output></div>
+      </div>
+      <div>
+        <label>VR 수직 오프셋</label>
+        <div class="label-inline"><input id="vrYOffset" type="range" min="-100" max="100" step="1" value="0"><output id="vrYOffsetOut">0 cm</output></div>
+      </div>
+    </div>
+
+    <div class="inline" style="margin-top:8px;">
+      <button id="enterVR" class="flat">Enter VR</button>
+      <button id="exitVR" class="flat">Exit VR</button>
+    </div>
+  </div>
+
+  <div style="height:12px;"></div>
+</div>
+
+<div id="canvas-wrap"></div>
+<button id="vrFab" title="Enter VR (보조)" class="flat">Enter VR</button>
+<div id="fatal"></div>
+
+<script type="module">
+import * as THREE from 'https://esm.sh/three@0.159.0';
+import { OrbitControls } from 'https://esm.sh/three@0.159.0/examples/jsm/controls/OrbitControls.js';
+
+window.addEventListener('load', () => {
+  const $ = id => document.getElementById(id);
+  const showFatal = msg => { const el = $('fatal'); if (el) { el.style.display='block'; el.textContent='오류: '+msg; } console.error(msg); };  
+
+  try {
+    /* ---------- DOM refs ---------- */
+    const leftFile = $('leftFile'), rightFile = $('rightFile'), bothFile = $('bothFile');
+    const leftStatus = $('leftStatus'), rightStatus = $('rightStatus'), bothStatus = $('bothStatus');
+
+    const playBothBtn = $('playBoth'), playLBtn = $('playL'), playRBtn = $('playR'), pauseBothBtn = $('pauseBoth');
+    const audioEnableBtn = $('audioEnable'), audioDisableBtn = $('audioDisable'), audioVolume = $('audioVolume'), audioVolumeOut = $('audioVolumeOut'), audioSourceSel = $('audioSource');
+
+    const swatchesL = $('swatchesL'), swatchesR = $('swatchesR');
+    const paletteColorL = $('paletteColorL'), paletteColorR = $('paletteColorR');
+    const paletteOpacityL = $('paletteOpacityL'), paletteOpacityR = $('paletteOpacityR');
+    const paletteOpacityOutL = $('paletteOpacityOutL'), paletteOpacityOutR = $('paletteOpacityOutR');
+    const clearFillBoth = $('clearFillBoth');
+
+    const fillIntermittent = $('fillIntermittent'), fillTarget = $('fillTarget');
+    const fillInterval = $('fillInterval'), fillDuration = $('fillDuration'), fillFade = $('fillFade');
+    const fillStartBtn = $('fillStartBtn'), fillStopBtn = $('fillStopBtn');
+
+    const depthImageFiles = $('depthImageFiles'), depthVideoFiles = $('depthVideoFiles');
+    const depthImageList = $('depthImageList'), depthVideoList = $('depthVideoList');
+    const depthMixL = $('depthMixL'), depthMixR = $('depthMixR'), depthMixOutL = $('depthMixOutL'), depthMixOutR = $('depthMixOutR');
+
+    const enterVRBtn = $('enterVR'), vrFabBtn = $('vrFab');
+    const vrDistance = $('vrDistance'), vrYOffset = $('vrYOffset'), globalDepth = $('globalDepth'), fov = $('fov');
+
+    const evL = $('evL'), evR = $('evR');
+
+    const flipVideoYL = $('flipVideoYL'), flipVideoYR = $('flipVideoYR');
+
+    const lScaleMain = $('lScaleMain'), rScaleMain = $('rScaleMain');
+
+    /* ---------- Three.js scene ---------- */
+    const wrap = $('canvas-wrap');
+    if (!wrap) throw new Error('#canvas-wrap element not found');
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(75, wrap.clientWidth/wrap.clientHeight, 0.1, 1000);
+    camera.position.set(0,0,1.5);
+    const renderer = new THREE.WebGLRenderer({antialias:true, preserveDrawingBuffer:false});
+    renderer.setSize(wrap.clientWidth, wrap.clientHeight);
+    renderer.setPixelRatio(window.devicePixelRatio || 1);
+    renderer.xr.enabled = true;
+    renderer.xr.setReferenceSpaceType('local-floor');
+    wrap.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+
+    const geom = new THREE.PlaneGeometry(1,1);
+    const fragmentShader = `
+      precision mediump float;
+      uniform sampler2D map;
+      uniform float exposureEV;
+      uniform float lumaGain;
+      uniform float dimAmount;
+      uniform float sharpen;
+      uniform vec2 texelSize;
+      uniform int mode;
+      uniform vec3 tintColor;
+      uniform float tintStrength;
+      uniform sampler2D depthMap;
+      uniform float depthMix;
+      varying vec2 vUv;
+      vec3 applyExposure(vec3 c, float ev){ return c * pow(2.0, ev); }
+      vec3 toGray(vec3 c){ float g = dot(c, vec3(0.299,0.587,0.114)); return vec3(g); }
+      vec3 toSepia(vec3 c){ return vec3( dot(c,vec3(0.393,0.769,0.189)), dot(c,vec3(0.349,0.686,0.168)), dot(c,vec3(0.272,0.534,0.131)) ); }
+      vec3 sampleCol(vec2 uv){ return texture2D(map, uv).rgb; }
+      void main(){
+        vec4 tex = texture2D(map, vUv);
+        vec3 col = applyExposure(tex.rgb, exposureEV);
+        col *= (1.0 + max(lumaGain, 0.0));
+        col *= max(0.0, 1.0 - clamp(dimAmount, 0.0, 1.0));
+        if (sharpen > 0.0) {
+          vec2 t = texelSize;
+          vec3 c = sampleCol(vUv);
+          vec3 n = sampleCol(vUv + vec2(0.0, t.y));
+          vec3 s = sampleCol(vUv + vec2(0.0, -t.y));
+          vec3 e = sampleCol(vUv + vec2(t.x, 0.0));
+          vec3 w = sampleCol(vUv + vec2(-t.x, 0.0));
+          vec3 blur = (c*4.0 + (n+s+e+w)*2.0) / 12.0;
+          vec3 edge = c - blur;
+          col = col + edge * sharpen * 1.5;
+        }
+        if (mode==1) col = toGray(col);
+        else if (mode==2) col = mix(col, tintColor, clamp(tintStrength, 0.0, 1.0));
+        else if (mode==3) col = toSepia(col);
+        if (depthMix > 0.0){
+          vec4 d = texture2D(depthMap, vUv);
+          float g = dot(d.rgb, vec3(0.299,0.587,0.114));
+          col = mix(col, vec3(g), clamp(depthMix,0.0,1.0));
+        }
+        gl_FragColor = vec4(col, tex.a);
+      }
+    `;
+    const vertexShader = `
+      varying vec2 vUv;
+      void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }
+    `;
+
+    function createMaterial(defaultTint){
+      return new THREE.ShaderMaterial({
+        uniforms: {
+          map:{value:null},
+          exposureEV:{value:0},
+          lumaGain:{value:0.6},
+          dimAmount:{value:0},
+          sharpen:{value:0.0},
+          texelSize:{value:new THREE.Vector2(1/1024,1/1024)},
+          mode:{value:0},
+          tintColor:{value:new THREE.Color(defaultTint)},
+          tintStrength:{value:0.0},
+          depthMap:{value:null},
+          depthMix:{value:0.0},
+          uvOffset:{value:new THREE.Vector2(0,0)},
+          uvScale:{value:new THREE.Vector2(1,1)}
+        },
+        vertexShader, fragmentShader, transparent:true
+      });
+    }
+
+    const leftMat = createMaterial('rgb(0,148,255)');
+    const rightMat = createMaterial('rgb(255,180,50)');
+
+    const leftPlane = new THREE.Mesh(geom, leftMat);
+    const rightPlane = new THREE.Mesh(geom, rightMat);
+    const screenGroup = new THREE.Group();
+    screenGroup.add(leftPlane, rightPlane);
+    scene.add(screenGroup);
+
+    function setPCSplitPositions(){ leftPlane.position.set(-0.55,0,0); rightPlane.position.set(0.55,0,0); }
+    function setVRPositions(){ leftPlane.position.set(0,0,0); rightPlane.position.set(0,0,0); applyVRPlacement(); }
+    setPCSplitPositions();
+
+    function applyVRPlacement(){
+      const d = (parseFloat(vrDistance?.value)||150)/100;
+      const y = (parseFloat(vrYOffset?.value)||0)/100;
+      screenGroup.position.set(0,y,-d);
+    }
+
+    function updateTexelSizeAndAspect(mat, plane){
+      const tex = mat.uniforms.map.value;
+      if (!tex || !tex.image) return;
+      const img = tex.image;
+      const w = img.videoWidth || img.naturalWidth || img.width || 16;
+      const h = img.videoHeight || img.naturalHeight || img.height || 9;
+      if (w>0 && h>0){
+        mat.uniforms.texelSize.value.set(1/w, 1/h);
+        plane.userData.baseAspect = Math.max(0.5, Math.min(4, w/h));
+      }
+    }
+    setInterval(()=>{ updateTexelSizeAndAspect(leftMat,leftPlane); updateTexelSizeAndAspect(rightMat,rightPlane); }, 500);
+
+    function createTexture(file, cb){
+      const url = URL.createObjectURL(file);
+      const isVideo = file.type && file.type.startsWith('video');
+      if (isVideo){
+        const vid = document.createElement('video');
+        vid.src = url; vid.crossOrigin='anonymous'; vid.muted=true; vid.loop=true; vid.playsInline=true; vid.preload='auto';
+        vid.addEventListener('loadedmetadata', ()=> {
+          const tex = new THREE.VideoTexture(vid);
+          tex.minFilter = THREE.LinearFilter; tex.magFilter = THREE.LinearFilter;
+          tex.wrapS = THREE.ClampToEdgeWrapping; tex.wrapT = THREE.ClampToEdgeWrapping;
+          tex.flipY = false;
+          cb(tex, vid);
+        }, { once:true });
+        vid.addEventListener('error', ()=> cb(null,null,'video-error'), { once:true });
+        vid.load();
+      } else {
+        const loader = new THREE.TextureLoader();
+        loader.setCrossOrigin('anonymous');
+        loader.load(url, tex => { tex.minFilter = THREE.LinearFilter; tex.magFilter = THREE.LinearFilter; cb(tex, null); }, undefined, err => cb(null,null,'image-error'));
+      }
+    }
+
+    function setMap(mat, tex){
+      if (!mat || !tex) return;
+      if (mat.uniforms.map.value && mat.uniforms.map.value.dispose) try{ mat.uniforms.map.value.dispose(); }catch(e){}
+      mat.uniforms.map.value = tex;
+      try{ tex.anisotropy = Math.min(16, renderer.capabilities.getMaxAnisotropy?.()||1); }catch(e){}
+      updateTexelSizeAndAspect(mat, mat===leftMat?leftPlane:rightPlane);
+    }
+
+    function setUvForEye(mat, scalePct=0, flipY=false){
+      const s = 1 + (parseFloat(scalePct)||0)/100;
+      const sx = s, sy = flipY ? -s : s;
+      const ox = (1 - s)/2, oy = flipY ? (1 + s)/2 : (1 - s)/2;
+      if (mat.uniforms.uvScale) mat.uniforms.uvScale.value.set(sx,sy);
+      if (mat.uniforms.uvOffset) mat.uniforms.uvOffset.value.set(ox,oy);
+    }
+    function applyUVAndScale(){
+      const leftScale = parseFloat(lScaleMain?.value) || 0;
+      const rightScale = parseFloat(rScaleMain?.value) || 0;
+      setUvForEye(leftMat, leftScale, !!(flipVideoYL && flipVideoYL.checked));
+      setUvForEye(rightMat, rightScale, !!(flipVideoYR && flipVideoYR.checked));
+      const baseL = leftPlane.userData.baseAspect || (16/9);
+      const baseR = rightPlane.userData.baseAspect || (16/9);
+      leftPlane.scale.set(baseL * (1 + leftScale/100), 1 * (1 + leftScale/100), 1);
+      rightPlane.scale.set(baseR * (1 + rightScale/100), 1 * (1 + rightScale/100), 1);
+    }
+
+    let texL=null, texR=null, videoL=null, videoR=null, videoBoth=null;
+    let audioEnabled=false;
+
+    function applyAudioSettings(){
+      const vol = parseFloat(audioVolume?.value) || 1;
+      const src = audioSourceSel?.value || 'auto';
+      [videoBoth, videoL, videoR].forEach(v=>{ if(v) v.muted = true; });
+      let target = null;
+      if (src === 'left') target = videoL || videoBoth || null;
+      else if (src === 'right') target = videoR || videoBoth || null;
+      else target = videoBoth || videoL || videoR || null;
+      if (audioEnabled && target){ target.muted = false; try{ target.volume = vol; }catch(e){} }
+      if (audioVolumeOut) audioVolumeOut.textContent = vol.toFixed(2);
+    }
+
+    leftFile?.addEventListener('change', e => {
+      const f = e.target.files && e.target.files[0]; if (!f) return;
+      createTexture(f, (tex, vid, err) => {
+        if (err){ setStatus(leftStatus, '좌안: 로드 실패', false); return; }
+        texL = tex; videoL = vid;
+        setMap(leftMat, texL); setStatus(leftStatus, '좌안: '+f.name, true);
+        applyAudioSettings(); applyUVAndScale();
+      });
+    });
+    rightFile?.addEventListener('change', e => {
+      const f = e.target.files && e.target.files[0]; if (!f) return;
+      createTexture(f, (tex, vid, err) => {
+        if (err){ setStatus(rightStatus, '우안: 로드 실패', false); return; }
+        texR = tex; videoR = vid;
+        setMap(rightMat, texR); setStatus(rightStatus, '우안: '+f.name, true);
+        applyAudioSettings(); applyUVAndScale();
+      });
+    });
+    bothFile?.addEventListener('change', e => {
+      const f = e.target.files && e.target.files[0]; if (!f) return;
+      createTexture(f, (tex, vid, err) => {
+        if (err){ setStatus(bothStatus, '공용: 로드 실패', false); return; }
+        texL = tex; texR = tex; videoBoth = vid; videoL = vid; videoR = vid;
+        setMap(leftMat, texL); setMap(rightMat, texR); setStatus(bothStatus, '공용: '+f.name, true);
+        applyAudioSettings(); applyUVAndScale();
+      });
+    });
+
+    $('leftCopyR')?.addEventListener('click', ()=>{
+      if (!texR) { setStatus(leftStatus, '우안 소스 없음', false); return; }
+      texL = texR; videoL = videoR; setMap(leftMat, texL); setStatus(leftStatus, '좌안: 우안 소스 복사됨', true);
+    });
+    $('rightCopyL')?.addEventListener('click', ()=>{
+      if (!texL) { setStatus(rightStatus, '좌안 소스 없음', false); return; }
+      texR = texL; videoR = videoL; setMap(rightMat, texR); setStatus(rightStatus, '우안: 좌안 소스 복사됨', true);
+    });
+    $('swapTex')?.addEventListener('click', ()=>{
+      [texL,texR] = [texR,texL]; [videoL,videoR] = [videoR,videoL];
+      setMap(leftMat, texL); setMap(rightMat, texR); setStatus(leftStatus, '좌/우 교환됨', true);
+    });
+
+    async function ensurePlayable(vid, wantAudio){
+      if (!vid) return false;
+      try {
+        vid.muted = !wantAudio;
+        const p = vid.play();
+        if (p && typeof p.then === 'function') await p;
+        return true;
+      } catch(e){
+        console.warn('play failed', e);
+        return false;
+      }
+    }
+
+    playBothBtn?.addEventListener('click', async ()=>{
+      let any=false;
+      const wantAudio = audioEnabled;
+      if (videoL){ any=true; const ok = await ensurePlayable(videoL, wantAudio && (audioSourceSel?.value==='left' || (audioSourceSel?.value==='auto' && !videoBoth))); setStatus(leftStatus, ok ? '좌안: 재생 중…' : '좌안: 재생 실패', ok); }
+      if (videoR){ any=true; const ok = await ensurePlayable(videoR, wantAudio && (audioSourceSel?.value==='right' || (audioSourceSel?.value==='auto' && !videoBoth && !videoL))); setStatus(rightStatus, ok ? '우안: 재생 중…' : '우안: 재생 실패', ok); }
+      if (!any){
+        setStatus(leftStatus, texL ? '좌안: 이미지(표시됨)' : '좌안: 소스 없음', !!texL);
+        setStatus(rightStatus, texR ? '우안: 이미지(표시됨)' : '우안: 소스 없음', !!texR);
+      }
+    });
+
+    playLBtn?.addEventListener('click', async ()=>{ if (videoL){ const ok = await ensurePlayable(videoL, audioEnabled && (audioSourceSel?.value==='left')); setStatus(leftStatus, ok ? '좌안: 재생 중…' : '좌안: 재생 실패', ok); } else if (texL) setStatus(leftStatus, '좌안: 이미지(표시됨)', true); else setStatus(leftStatus, '좌안: 소스 없음', false); });
+    playRBtn?.addEventListener('click', async ()=>{ if (videoR){ const ok = await ensurePlayable(videoR, audioEnabled && (audioSourceSel?.value==='right')); setStatus(rightStatus, ok ? '우안: 재생 중…' : '우안: 재생 실패', ok); } else if (texR) setStatus(rightStatus, '우안: 이미지(표시됨)', true); else setStatus(rightStatus, '우안: 소스 없음', false); });
+    pauseBothBtn?.addEventListener('click', ()=>{ if (videoBoth) videoBoth.pause(); if (videoL) videoL.pause(); if (videoR) videoR.pause(); setStatus(bothStatus, '일시정지', false); });
+
+    audioEnableBtn?.addEventListener('click', ()=>{ audioEnabled = true; applyAudioSettings(); setStatus(leftStatus, '오디오 활성화', true); });
+    audioDisableBtn?.addEventListener('click', ()=>{ audioEnabled = false; applyAudioSettings(); setStatus(leftStatus, '오디오 비활성', false); });
+
+    audioVolume?.addEventListener('input', applyAudioSettings);
+    audioSourceSel?.addEventListener('change', applyAudioSettings);
+
+    const presetColors = ['#ffffff','#000000','#ff4d4f','#ffb86b','#ffd166','#a6e22e','#66d9ef','#9ad3ff','#c590ff','#ffd6e0'];
+    function createSwatches(container, cb){
+      if (!container) return;
+      container.innerHTML = '';
+      presetColors.forEach(c=>{ const s = document.createElement('span'); s.className='swatch'; s.style.background=c; s.dataset.color=c; s.addEventListener('click', ()=> cb(c, s)); container.appendChild(s); });
+    }
+    createSwatches(swatchesL, (c,node)=>{ paletteColorL.value = c; swatchesL.querySelectorAll('.swatch').forEach(s=>s.classList.remove('selected')); node.classList.add('selected'); leftMat.uniforms.tintColor.value.set(c); });
+    createSwatches(swatchesR, (c,node)=>{ paletteColorR.value = c; swatchesR.querySelectorAll('.swatch').forEach(s=>s.classList.remove('selected')); node.classList.add('selected'); rightMat.uniforms.tintColor.value.set(c); });
+
+    paletteColorL?.addEventListener('input', ()=> { leftMat.uniforms.tintColor.value.set(paletteColorL.value); swatchesL.querySelectorAll('.swatch').forEach(s=>s.classList.remove('selected')); });
+    paletteColorR?.addEventListener('input', ()=> { rightMat.uniforms.tintColor.value.set(paletteColorR.value); swatchesR.querySelectorAll('.swatch').forEach(s=>s.classList.remove('selected')); });
+
+    paletteOpacityL?.addEventListener('input', ()=> { const v = parseFloat(paletteOpacityL.value)||0; paletteOpacityOutL.textContent = v.toFixed(2); leftMat.uniforms.tintStrength.value = v; leftMat.uniforms.mode.value = v>0?2:0; });
+    paletteOpacityR?.addEventListener('input', ()=> { const v = parseFloat(paletteOpacityR.value)||0; paletteOpacityOutR.textContent = v.toFixed(2); rightMat.uniforms.tintStrength.value = v; rightMat.uniforms.mode.value = v>0?2:0; });
+
+    clearFillBoth?.addEventListener('click', ()=> { leftMat.uniforms.mode.value = 0; rightMat.uniforms.mode.value = 0; leftMat.uniforms.tintStrength.value = 0; rightMat.uniforms.tintStrength.value = 0; paletteOpacityL.value = '0'; paletteOpacityR.value = '0'; paletteOpacityOutL.textContent='0.00'; paletteOpacityOutR.textContent='0.00'; swatchesL.querySelectorAll('.swatch').forEach(s=>s.classList.remove('selected')); swatchesR.querySelectorAll('.swatch').forEach(s=>s.classList.remove('selected')); });
+
+    let fillTimer = null; let fillAnimating = false; let fillStopped = true; let fillCycleId = 0;
+    function animateUniform(mat, uniformName, from, to, duration){ return new Promise(resolve => {
+      const start = performance.now(); function step(now){ const t = Math.min(1, (now - start) / Math.max(1e-6, duration * 1000)); const v = from + (to - from) * t; mat.uniforms[uniformName].value = v; if (t < 1) requestAnimationFrame(step); else resolve(); } requestAnimationFrame(step);
+    }); }
+    async function runFillCycleOnce(cycleId){ if (fillStopped || cycleId !== fillCycleId) return; const target = fillTarget?.value || 'left'; const fade = Math.max(0, parseFloat(fillFade?.value) || 0.5); const display = Math.max(0, parseFloat(fillDuration?.value) || 2); const baseL = Math.max(0, parseFloat(paletteOpacityL?.value) || 0); const baseR = Math.max(0, parseFloat(paletteOpacityR?.value) || 0); const doLeft = (target === 'left' || target === 'both'); const doRight = (target === 'right' || target === 'both'); fillAnimating = true; const promises = []; if (doLeft) { leftMat.uniforms.mode.value = baseL>0?2:leftMat.uniforms.mode.value; promises.push(animateUniform(leftMat, 'tintStrength', leftMat.uniforms.tintStrength.value, baseL, fade)); } if (doRight){ rightMat.uniforms.mode.value = baseR>0?2:rightMat.uniforms.mode.value; promises.push(animateUniform(rightMat, 'tintStrength', rightMat.uniforms.tintStrength.value, baseR, fade)); } await Promise.all(promises); if (fillStopped || cycleId !== fillCycleId) { fillAnimating = false; return; } await new Promise(r => setTimeout(r, Math.max(0, display*1000))); if (fillStopped || cycleId !== fillCycleId) { fillAnimating = false; return; } const promisesOut = []; if (doLeft) promisesOut.push(animateUniform(leftMat, 'tintStrength', leftMat.uniforms.tintStrength.value, 0, fade)); if (doRight) promisesOut.push(animateUniform(rightMat, 'tintStrength', rightMat.uniforms.tintStrength.value, 0, fade)); await Promise.all(promisesOut); fillAnimating = false; }
+    async function fillLoop(){ const interval = Math.max(0.1, parseFloat(fillInterval?.value) || 5) * 1000; const myId = ++fillCycleId; fillStopped = false; while(!fillStopped && myId === fillCycleId){ await runFillCycleOnce(myId); if (fillStopped || myId !== fillCycleId) break; await new Promise(r => { fillTimer = setTimeout(r, interval); }); } leftMat.uniforms.tintStrength.value = Math.max(0, parseFloat(paletteOpacityL?.value) || 0) * (fillIntermittent?.checked ? 0 : 1); rightMat.uniforms.tintStrength.value = Math.max(0, parseFloat(paletteOpacityR?.value) || 0) * (fillIntermittent?.checked ? 0 : 1); }
+    function startFillIntermittent(){ if (!fillIntermittent) return; if (!fillIntermittent.checked) return; stopFillIntermittent(); fillStopped = false; fillLoop().catch(e=>console.warn('fillLoop err',e)); }
+    function stopFillIntermittent(){ fillStopped = true; fillCycleId++; if (fillTimer) { clearTimeout(fillTimer); fillTimer = null; } }
+    fillIntermittent?.addEventListener('change', e => { if (fillIntermittent.checked) startFillIntermittent(); else stopFillIntermittent(); });
+    fillStartBtn?.addEventListener('click', ()=> { fillIntermittent.checked = true; startFillIntermittent(); });
+    fillStopBtn?.addEventListener('click', ()=> { fillIntermittent.checked = false; stopFillIntermittent(); });
+
+    function addDepthListItem(listEl, file, tex){ const item = document.createElement('div'); item.className='refs-item'; const thumb = document.createElement(tex && tex.image && tex.image.tagName !== 'VIDEO' ? 'img' : 'div'); thumb.className='refs-thumb'; if (tex && tex.image && tex.image.tagName !== 'VIDEO') thumb.src = URL.createObjectURL(file); else if (tex && tex.image && tex.image.tagName === 'VIDEO'){ thumb.textContent='VID'; thumb.style.display='flex'; thumb.style.alignItems='center'; thumb.style.justifyContent='center'; thumb.style.color='#ccc'; } else { thumb.textContent='N/A'; thumb.style.display='flex'; thumb.style.alignItems='center'; thumb.style.justifyContent='center'; thumb.style.color='#666'; } const name = document.createElement('div'); name.textContent=file.name; name.style.minWidth='120px'; name.style.overflow='hidden'; name.style.textOverflow='ellipsis'; const btns = document.createElement('div'); btns.style.marginLeft='auto'; const bL = document.createElement('button'); bL.className='flat'; bL.textContent='좌 Depth'; const bR = document.createElement('button'); bR.className='flat'; bR.textContent='우 Depth'; const bB = document.createElement('button'); bB.className='flat'; bB.textContent='양안 Depth'; bL.addEventListener('click', ()=> { leftMat.uniforms.depthMap.value = tex; leftMat.uniforms.depthMix.value = parseFloat(depthMixL.value)||0; setStatus(leftStatus, '좌안 Depth 적용: '+file.name, true); }); bR.addEventListener('click', ()=> { rightMat.uniforms.depthMap.value = tex; rightMat.uniforms.depthMix.value = parseFloat(depthMixR.value)||0; setStatus(rightStatus, '우안 Depth 적용: '+file.name, true); }); bB.addEventListener('click', ()=> { leftMat.uniforms.depthMap.value = tex; rightMat.uniforms.depthMap.value = tex; leftMat.uniforms.depthMix.value = parseFloat(depthMixL.value)||0; rightMat.uniforms.depthMix.value = parseFloat(depthMixR.value)||0; setStatus(bothStatus, '양안 Depth 적용: '+file.name, true); }); btns.appendChild(bL); btns.appendChild(bR); btns.appendChild(bB); item.appendChild(thumb); item.appendChild(name); item.appendChild(btns); listEl.appendChild(item); }
+    depthImageFiles?.addEventListener('change', e => { const files = Array.from(e.target.files || []); files.forEach(f => createTexture(f, (tex, vid, err) => { if (err){ const d = document.createElement('div'); d.textContent = 'Depth 이미지 로드 실패: '+f.name; d.style.color='#ff9a9a'; depthImageList.appendChild(d); return; } addDepthListItem(depthImageList, f, tex); })); depthImageFiles.value=''; });
+    depthVideoFiles?.addEventListener('change', e => { const files = Array.from(e.target.files || []); files.forEach(f => createTexture(f, (tex, vid, err) => { if (err){ const d = document.createElement('div'); d.textContent = 'Depth 비디오 로드 실패: '+f.name; d.style.color='#ff9a9a'; depthVideoList.appendChild(d); return; } addDepthListItem(depthVideoList, f, tex); })); depthVideoFiles.value=''; });
+    depthMixL?.addEventListener('input', ()=> { depthMixOutL && (depthMixOutL.textContent = parseFloat(depthMixL.value).toFixed(2)); leftMat.uniforms.depthMix.value = parseFloat(depthMixL.value)||0; });
+    depthMixR?.addEventListener('input', ()=> { depthMixOutR && (depthMixOutR.textContent = parseFloat(depthMixR.value).toFixed(2)); rightMat.uniforms.depthMix.value = parseFloat(depthMixR.value)||0; });
+
+    async function startVR(){ if (!navigator.xr){ alert('WebXR 미지원 브라우저입니다. Quest 브라우저 등에서 시도하세요 (HTTPS 필요).'); return; } try { const supported = await navigator.xr.isSessionSupported('immersive-vr'); if (!supported) { alert('이 장치는 immersive-vr를 지원하지 않습니다.'); return; } const session = await navigator.xr.requestSession('immersive-vr', { optionalFeatures:['local-floor','bounded-floor'] }); await renderer.xr.setSession(session); } catch(err){ console.error('VR start failed', err); alert('VR 시작 실패: '+(err && err.message?err.message:err)); } }
+    enterVRBtn?.addEventListener('click', startVR);
+    vrFabBtn?.addEventListener('click', startVR);
+
+    function applyXREyeLayersIfReady(){ const xrCam = renderer.xr.getCamera(camera); if (!xrCam) return false; const cams = xrCam.cameras || []; if (cams.length < 2) return false; leftPlane.layers.set(1); rightPlane.layers.set(2); const camL = cams[0], camR = cams[1]; camL.layers.set(1); camR.layers.set(2); return true; }
+
+    renderer.xr.addEventListener('sessionstart', ()=> { setVRPositions(); renderer.setAnimationLoop(()=> { if (!applyXREyeLayersIfReady()) applyXREyeLayersIfReady(); if (leftMat.uniforms.map.value instanceof THREE.VideoTexture) leftMat.uniforms.map.value.needsUpdate = true; if (rightMat.uniforms.map.value instanceof THREE.VideoTexture) rightMat.uniforms.map.value.needsUpdate = true; renderer.render(scene, camera); }); });
+    renderer.xr.addEventListener('sessionend', ()=> { setPCSplitPositions(); setPCSplit(); });
+
+    function setPCSplit(){ renderer.setAnimationLoop(()=> { controls.update(); if (leftMat.uniforms.map.value instanceof THREE.VideoTexture) leftMat.uniforms.map.value.needsUpdate = true; if (rightMat.uniforms.map.value instanceof THREE.VideoTexture) rightMat.uniforms.map.value.needsUpdate = true; const w = renderer.domElement.width, h = renderer.domElement.height; renderer.setScissorTest(true); renderer.setScissor(0,0,Math.floor(w/2),h); renderer.setViewport(0,0,Math.floor(w/2),h); leftPlane.visible=true; rightPlane.visible=false; renderer.render(scene, camera); renderer.setScissor(Math.floor(w/2),0,Math.floor(w/2),h); renderer.setViewport(Math.floor(w/2),0,Math.floor(w/2),h); leftPlane.visible=false; rightPlane.visible=true; renderer.render(scene, camera); renderer.setScissorTest(false); leftPlane.visible=true; rightPlane.visible=true; }); }
+    setPCSplit();
+
+    function onResize(){ renderer.setSize(wrap.clientWidth, wrap.clientHeight); camera.aspect = wrap.clientWidth / wrap.clientHeight; camera.updateProjectionMatrix(); applyUVAndScale(); }
+    window.addEventListener('resize', onResize);
+
+    function setStatus(el, msg, ok=true){ if (!el) return; el.textContent = msg; el.classList.toggle('good', !!ok); el.classList.toggle('bad', !ok && !!msg); }
+
+    paletteOpacityOutL && (paletteOpacityOutL.textContent = (parseFloat(paletteOpacityL.value)||0).toFixed(2));
+    paletteOpacityOutR && (paletteOpacityOutR.textContent = (parseFloat(paletteOpacityR.value)||0).toFixed(2));
+    depthMixOutL && (depthMixOutL.textContent = (parseFloat(depthMixL.value)||0).toFixed(2));
+    depthMixOutR && (depthMixOutR.textContent = (parseFloat(depthMixR.value)||0).toFixed(2));
+    globalDepth && $('globalDepthOut') && ($('globalDepthOut').textContent = globalDepth.value + ' cm');
+    fov && $('fovOut') && ($('fovOut').textContent = fov.value + '°');
+
+    console.info('Tint 간헐 적용 UI 로드 완료 — "간헐 적용" 체크 또는 시작 버튼으로 작동시켜 보세요. fade 기본값 0.5s');
+
+  } catch (e){
+    showFatal(e && e.message ? e.message : String(e));
+  }
+});
+</script>
+</body>
+</html>
